@@ -36,8 +36,27 @@ jobs:
 
       # Render Free sleeps when idle. Waking it only hits the public "/" route,
       # which never contacts Garmin, so retrying here is safe.
+      # A cold start can take a few minutes, and Render answers 503 or 429
+      # meanwhile. Back off gradually (about 9.5 minutes in all) instead of
+      # retrying every 20 seconds, so we neither give up too early nor get
+      # throttled by hammering the URL.
       - name: Wake up bridge
-        run: curl -fsS --retry 6 --retry-delay 20 --retry-all-errors --max-time 120 "$BRIDGE_URL/" > /dev/null
+        run: |
+          delays=(15 30 45 60 90 90 120 120)
+          attempts=$(( ${#delays[@]} + 1 ))
+          code=000
+          for (( i = 0; i < attempts; i++ )); do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 120 "$BRIDGE_URL/") || true
+            echo "Wake attempt $(( i + 1 ))/$attempts: HTTP $code"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            if (( i < ${#delays[@]} )); then
+              sleep "${delays[$i]}"
+            fi
+          done
+          echo "::error::Bridge did not wake up after $attempts attempts (last HTTP $code)"
+          exit 1
 
       - name: Sync activities
         env:

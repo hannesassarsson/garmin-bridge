@@ -249,7 +249,7 @@ def run() -> int:
     }) or []
     previous = supabase("GET", "coach_messages", params={
         "select": "title,body_md,metrics", "kind": "eq.vecka",
-        "title": "like.Veckoplan*", "order": "created_at.desc", "limit": "1",
+        "title": "ilike.Veckoplan*", "order": "created_at.desc", "limit": "1",
     }) or []
     previous_plan = previous[0].get("body_md", "") if previous else ""
     calendar_events, failures = fetch_calendars(start, end)

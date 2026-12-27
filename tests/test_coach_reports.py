@@ -88,3 +88,62 @@ def test_baseline_aggregates_sessions_by_sport_without_filling_missing_metrics()
     assert cycling["median_avg_hr_bpm"] is None
     assert cycling["sessions_with_details"] == 1
     assert baseline["by_month_and_sport"]["2026-10 | running"]["sessions"] == 2
+
+
+class FixedDateTime:
+    """Deterministic local clock for schedule-window tests."""
+
+    @classmethod
+    def now(cls, tz=None):
+        from datetime import datetime
+        return datetime(2026, 12, 27, cls.hour, 35, tzinfo=tz)
+
+
+def _mock_report_run(monkeypatch, module, hour, expected_kind):
+    from datetime import datetime as RealDateTime
+
+    class Clock:
+        @classmethod
+        def now(cls, tz=None):
+            return RealDateTime(2026, 12, 27, hour, 35, tzinfo=tz)
+
+    monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setattr(module, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(module, "SUPABASE_KEY", "test-secret")
+    monkeypatch.setattr(module, "ANTHROPIC_API_KEY", "test-anthropic")
+    monkeypatch.setattr(module, "FORCE_RUN", False)
+    saved = []
+    sent = []
+
+    def fake_supabase(method, table, *, params=None, payload=None, prefer=None):
+        if method == "GET" and table == "coach_messages":
+            return []
+        if method == "GET":
+            return []
+        if method == "POST" and table == "coach_messages":
+            saved.append(payload)
+            return None
+        raise AssertionError((method, table))
+
+    monkeypatch.setattr(module, "supabase", fake_supabase)
+    monkeypatch.setattr(module, "fetch_calendars", lambda today: ([], []))
+    monkeypatch.setattr(module, "ask_claude", lambda *args: "Test rapport")
+    monkeypatch.setattr(module, "send_email", lambda title, report: sent.append((title, report)))
+
+    assert module.run() == 0
+    assert len(saved) == 1
+    assert saved[0]["kind"] == expected_kind
+    assert saved[0]["metrics"]["manual_test"] is False
+    assert len(sent) == 1
+
+
+def test_morning_report_run_saves_supported_kind(monkeypatch):
+    import morning_check
+
+    _mock_report_run(monkeypatch, morning_check, 8, "morgon")
+
+
+def test_evening_report_run_saves_supported_kind(monkeypatch):
+    import evening_check
+
+    _mock_report_run(monkeypatch, evening_check, 20, "kvall")

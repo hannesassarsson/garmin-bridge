@@ -1,0 +1,274 @@
+"""Generate a data-grounded Ironman weekly plan every Sunday evening."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import requests
+
+from email_formatting import markdown_to_email_html
+
+TZ = ZoneInfo("Europe/Stockholm")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-haiku-4-5-20251001"
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+COACH_EMAIL_TO = os.environ.get("COACH_EMAIL_TO", "")
+COACH_EMAIL_FROM = os.environ.get("COACH_EMAIL_FROM", "")
+FORCE_RUN = os.environ.get("FORCE_RUN", "false").lower() == "true"
+TIMEOUT = 25
+CALENDARS = {
+    "Arbetsschema": "https://arbetsschema-33dd26fe.vercel.app/XzJUuUWWgchOfY08.ics",
+    "Studier": "https://cloud.timeedit.net/se_mau/web/ipastudent/ri666XQZ702Z5QQv4u001et6y6Yb00nQ1Yk1Y0gQ7078Z55ZQd6Z1l01ZB1Q87n7j8A4m48CBn035C4594F8359Ck482m47t9nBC979C8009CA.ics",
+    "Träningskalender": "https://raw.githubusercontent.com/hannesassarsson/-training-calendar/main/training.ics",
+}
+
+
+class WorkerError(RuntimeError):
+    pass
+
+
+def supabase(method: str, table: str, *, params=None, payload=None, prefer=None):
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+    }
+    if prefer:
+        headers["Prefer"] = prefer
+    try:
+        response = requests.request(
+            method, f"{SUPABASE_URL}/rest/v1/{table}",
+            headers=headers, params=params, json=payload, timeout=TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise WorkerError(f"Supabase request failed ({type(exc).__name__})") from None
+    if not response.ok:
+        raise WorkerError(f"Supabase {method} {table} returned HTTP {response.status_code}")
+    return response.json() if response.text else None
+
+
+def unfold_ics(text: str) -> list[str]:
+    lines: list[str] = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if line.startswith((" ", "\t")) and lines:
+            lines[-1] += line[1:]
+        else:
+            lines.append(line)
+    return lines
+
+
+def parse_calendar_week(text: str, label: str, start: date, end: date) -> list[dict]:
+    events = []
+    current = None
+    for line in unfold_ics(text):
+        if line == "BEGIN:VEVENT":
+            current = {}
+        elif line == "END:VEVENT" and current is not None:
+            start_value = current.get("DTSTART", "")
+            end_value = current.get("DTEND", "")
+            match = re.match(r"^(\d{8})(?:T(\d{6})Z?)?", start_value)
+            if match:
+                try:
+                    event_day = datetime.strptime(match.group(1), "%Y%m%d").date()
+                except ValueError:
+                    current = None
+                    continue
+                if start <= event_day <= end:
+                    def clock(value):
+                        m = re.match(r"^\d{8}T(\d{6})Z?", value or "")
+                        if not m:
+                            return "heldag" if re.match(r"^\d{8}$", value or "") else "okänd tid"
+                        return datetime.strptime(m.group(1), "%H%M%S").strftime("%H:%M")
+                    events.append({
+                        "calendar": label,
+                        "date": event_day.isoformat(),
+                        "summary": current.get("SUMMARY", "(utan titel)"),
+                        "start": clock(start_value),
+                        "end": clock(end_value),
+                        "all_day": bool(re.match(r"^\d{8}$", start_value)),
+                    })
+            current = None
+        elif current is not None and ":" in line:
+            key, value = line.split(":", 1)
+            key = key.split(";", 1)[0]
+            current[key] = value.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ")
+    return sorted(events, key=lambda x: (x["date"], x["start"], x["calendar"]))
+
+
+def fetch_calendars(start: date, end: date):
+    events, failures = [], []
+    for label, url in CALENDARS.items():
+        try:
+            response = requests.get(url, timeout=TIMEOUT)
+            response.raise_for_status()
+            events.extend(parse_calendar_week(response.text, label, start, end))
+        except requests.RequestException as exc:
+            failures.append(f"{label}: {type(exc).__name__}")
+    return sorted(events, key=lambda x: (x["date"], x["start"])), failures
+
+
+def ask_claude(today: date, start: date, end: date, health, activities, calendar_events, calendar_failures, previous_plan):
+    week = start.isocalendar().week
+    prompt = f"""Du är användarens personliga Ironman 70.3-coach och dataanalytiker. Tävlingsmål: IRONMAN 70.3 Jönköping den 11 juli 2027 (1,9 km sim, 90 km cykel, 21,1 km löp). Svara på svenska, peppande men sakligt och datakritiskt.
+
+SKAPA VECKOPLAN FÖR ISO-VECKA {week}: {start.isoformat()} till {end.isoformat()}.
+Dagens datum: {today.isoformat()}.
+
+PLAN OCH FASER (följ denna plan om inte data/återhämtning kräver justering):
+- Basfas v50–v12, 2026-12-07–2027-03-28: 5,5–7,5 timmar/vecka. Minst 1 simpass/vecka (2 när crawlkursen startar på våren); cykel 2–3 pass inklusive ett strukturerat pass, långpass cykel bygg mot 150 min i zon 2; löp 2–3 pass med långpass 75–100 min; CrossFit 1 pass; cirka 80% av tiden zon 1–2. 800 m crawl i ett sträck i mars; FTP-test och 800 m sim i v12.
+- Bygg v13–v22, 2027-03-29–2027-06-06: 7–8,5 timmar/vecka, tröskel/tempo varje vecka, kombipass varannan vecka och varje vecka från maj.
+- Specifik v23–v25, 2027-06-07–2027-06-27: 8–9 timmar/vecka, tävlingsfart och genrep.
+- Nedtrappning v26–v27, 2027-06-28–2027-07-11: volym ner cirka 40%, sedan 60%; inga hårda pass sista 10 dagarna.
+- Cykelzoner användarens angivna värden: FTP 255 W, Z2 140–165 W och puls under cirka 140; sweet spot 225–240 W; tröskel 230–268 W.
+- Löpning lugnt puls under cirka 150, långpass under cirka 157. Sim lugnt = avslappnad andning.
+
+SÄKERHETS- OCH PLANERINGSREGLER:
+- Kalendern styr. Arbetspass cirka 10 timmar eller mer: vila eller max 45 min lugnt. Arbetspass cirka 8 timmar eller mindre: normalt pass möjligt. Start före 07:00: inget hårt pass kvällen innan.
+- Aldrig två hårda pass i rad. Inget hårt pass dagen efter flera långa arbetsdagar.
+- Max 10% ökning i veckovolym jämfört med faktisk föregående vecka; lätt vecka var tredje till fjärde vecka och respektera en uttryckligen planerad lätt vecka.
+- Om återhämtning och plan krockar, återhämtning först. Byt hårt pass mot lugnt vid behov.
+- Lägg sim först eftersom det är svagaste grenen, men gör inte antaganden om crawlteknik som datan inte stöder.
+- Varje föreslaget pass MÅSTE ange veckodag, datum, starttid, längd, innehåll/intensitet och samma dags arbetspass/kalenderåtaganden. Om kalenderkälla misslyckades, säg att arbetstid inte kan verifieras och kalla inte dagen ledig.
+- Föreslå tider bara där kalendern ger utrymme; om tidsfönster är osäkert, säg det tydligt. All-day event är inte automatiskt arbetspass.
+- Summera planerad totalvolym och pass per sport. Kontrollera matematiken. Om kalendern inte medger planmålet, skriv varför i stället för att pressa in pass.
+- Skriv konkret vad som gick bra, vad som kan förbättras, återhämtningens signaler, eventuella datagap och ett tydligt nästa pass.
+- Skilj fakta från tolkning. Saknade värden är inte noll. Garmin-load/Training Effect är inte medicinsk bedömning.
+- Använd endast faktiska siffror i underlaget. Hitta inte på sömn, HRV, vilopuls, readiness eller arbetstider.
+
+Rapportformat:
+# Veckoplan v{week} · {start.isoformat()}–{end.isoformat()}
+## Förra veckan: utfall mot plan
+## Återhämtning och beredskap
+## Plan dag för dag
+## Veckosumma och belastningskontroll
+## Vad gick bra / vad kan bli bättre
+## Nästa pass
+## Osäkerheter och datatäckning
+
+FÖREGÅENDE VECKANS PLAN (kan saknas):
+{previous_plan or "Ingen tidigare veckoplan hittades; jämför med senaste faktiska träningen och redovisa begränsningen."}
+
+GARMIN-PASS, senaste 21 dagar (nyast först):
+{json.dumps(activities, ensure_ascii=False, default=str)}
+
+ÅTERHÄMTNINGSDATA, senaste 14 dagar:
+{json.dumps(health, ensure_ascii=False, default=str)}
+
+KALENDERHÄNDELSER FÖR PLANVECKAN:
+{json.dumps(calendar_events, ensure_ascii=False, default=str)}
+
+KALENDERKÄLLOR SOM INTE KUNDE HÄMTAS:
+{json.dumps(calendar_failures, ensure_ascii=False)}
+
+Skriv ett användbart schema för hela veckan. Varje träningspass ska ha en bestämd dag och klockslag, eller tydligt markeras som preliminärt om kalendern inte räcker för att avgöra tiden."""
+    try:
+        response = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+            json={"model": CLAUDE_MODEL, "max_tokens": 3600, "messages": [{"role": "user", "content": prompt}]},
+            timeout=120,
+        )
+    except requests.RequestException as exc:
+        raise WorkerError(f"Claude API request failed ({type(exc).__name__})") from None
+    if not response.ok:
+        try:
+            err = response.json().get("error", {})
+            detail = f"{err.get('type', 'unknown')}: {str(err.get('message', 'no details'))[:250]}"
+        except (ValueError, AttributeError):
+            detail = "unreadable error"
+        raise WorkerError(f"Claude API returned HTTP {response.status_code} ({detail})")
+    report = "\n\n".join(
+        block.get("text", "").strip() for block in response.json().get("content", [])
+        if block.get("type") == "text"
+    ).strip()
+    if not report:
+        raise WorkerError("Claude returned an empty weekly plan")
+    return report
+
+
+def send_email(title: str, report: str):
+    if not (RESEND_API_KEY and COACH_EMAIL_TO and COACH_EMAIL_FROM):
+        print("Email skipped: Resend settings are not configured.")
+        return
+    try:
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+            json={
+                "from": COACH_EMAIL_FROM, "to": [COACH_EMAIL_TO], "subject": title,
+                "text": report, "html": markdown_to_email_html(report, title, "COACH OS · VECKOPLAN"),
+            }, timeout=30,
+        )
+        if response.ok:
+            print("Coach OS weekly plan email sent.")
+        else:
+            print(f"Resend email failed: HTTP {response.status_code}", file=sys.stderr)
+    except requests.RequestException as exc:
+        print(f"Resend request failed ({type(exc).__name__}).", file=sys.stderr)
+
+
+def run() -> int:
+    missing = [name for name, value in (
+        ("SUPABASE_URL", SUPABASE_URL), ("SUPABASE_SECRET_KEY", SUPABASE_KEY),
+        ("ANTHROPIC_API_KEY", ANTHROPIC_API_KEY),
+    ) if not value]
+    if missing:
+        raise WorkerError("Missing required environment variables: " + ", ".join(missing))
+
+    now = datetime.now(TZ)
+    if not FORCE_RUN and not (now.weekday() == 6 and now.hour == 19 and 30 <= now.minute < 45):
+        print(f"Outside Sunday 19:30 window ({now:%A %H:%M} Europe/Stockholm); skipping.")
+        return 0
+    today = now.date()
+    start = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    end = start + timedelta(days=6)
+    week = start.isocalendar().week
+    title = f"Veckoplan v{week} – {start.isoformat()}"
+    existing = supabase("GET", "coach_messages", params={
+        "select": "title", "kind": "vecka", "title": f"eq.{title}", "limit": "1",
+    })
+    if existing:
+        print("Weekly plan already exists; skipping to prevent duplicates.")
+        return 0
+
+    activities = supabase("GET", "activity_overview", params={
+        "select": "activity_id,start_local,sport,name,distance_km,duration_min,moving_min,pace_min_per_km,swim_pace_min_per_100m,avg_hr,max_hr,avg_power,norm_power,training_load,aerobic_te,anaerobic_te,hr_zone1_s,hr_zone2_s,hr_zone3_s,hr_zone4_s,hr_zone5_s,has_details",
+        "start_local": f"gte.{(today - timedelta(days=20)).isoformat()}",
+        "order": "start_local.desc", "limit": "150",
+    }) or []
+    health = supabase("GET", "health_overview", params={
+        "select": "*", "day": f"gte.{(today - timedelta(days=13)).isoformat()}",
+        "order": "day.desc", "limit": "14",
+    }) or []
+    previous = supabase("GET", "coach_messages", params={
+        "select": "title,body_md,metrics", "kind": "eq.vecka",
+        "title": "like.Veckoplan*", "order": "created_at.desc", "limit": "1",
+    }) or []
+    previous_plan = previous[0].get("body_md", "") if previous else ""
+    calendar_events, failures = fetch_calendars(start, end)
+    report = ask_claude(today, start, end, health, activities, calendar_events, failures, previous_plan)
+    metrics = {
+        "plan_start": start.isoformat(), "plan_end": end.isoformat(), "iso_week": week,
+        "activity_rows": len(activities), "health_days": len(health),
+        "calendar_sources_failed": len(failures), "calendar_events": len(calendar_events),
+    }
+    supabase("POST", "coach_messages", payload={
+        "kind": "vecka", "title": title, "body_md": report, "metrics": metrics,
+    }, prefer="return=minimal")
+    print(f"Weekly plan saved: week {week}, {start.isoformat()} to {end.isoformat()}.")
+    send_email(title, report)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(run())
+    except WorkerError as exc:
+        print(f"Weekly plan failed: {exc}", file=sys.stderr)
+        raise SystemExit(1)

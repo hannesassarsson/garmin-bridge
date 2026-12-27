@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from email_formatting import markdown_to_email_html
+
 TZ = ZoneInfo("Europe/Stockholm")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
@@ -165,22 +167,25 @@ def send_email(title, report):
     if not (RESEND_API_KEY and COACH_EMAIL_TO and COACH_EMAIL_FROM):
         print("Email skipped: Resend settings are not configured.")
         return
-    import html
-    body = html.escape(report)
-    body = re.sub(r"^###? (.+)$", r"<h2>\1</h2>", body, flags=re.M)
-    body = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", body)
-    body = body.replace("\n\n", "</p><p>").replace("\n", "<br>")
-    content = f'<div style="background:#0b1722;padding:28px;font-family:Arial,sans-serif;color:#e5edf3"><div style="max-width:680px;margin:auto;background:#102433;border:1px solid #29495b;border-radius:14px;padding:26px"><div style="color:#8cecff;font-size:12px;letter-spacing:2px">COACH OS · MORONRAPPORT</div><h1 style="color:#8cecff;font-size:24px">{html.escape(title)}</h1><p>{body}</p></div></div>'
     try:
-        r = requests.post("https://api.resend.com/emails", headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
-            json={"from": COACH_EMAIL_FROM, "to": [COACH_EMAIL_TO], "subject": title, "text": report, "html": content}, timeout=30)
-        if r.ok:
-            print("Morning report email sent.")
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+            json={
+                "from": COACH_EMAIL_FROM,
+                "to": [COACH_EMAIL_TO],
+                "subject": title,
+                "text": report,
+                "html": markdown_to_email_html(report, title, "COACH OS · MORONRAPPORT"),
+            },
+            timeout=30,
+        )
+        if response.ok:
+            print("Coach OS report email sent.")
         else:
-            print(f"Resend email failed: HTTP {r.status_code}", file=sys.stderr)
+            print(f"Resend email failed: HTTP {response.status_code}", file=sys.stderr)
     except requests.RequestException as exc:
         print(f"Resend request failed ({type(exc).__name__}).", file=sys.stderr)
-
 
 def run():
     missing = [name for name, value in (("SUPABASE_URL", SUPABASE_URL), ("SUPABASE_SECRET_KEY", SUPABASE_KEY), ("ANTHROPIC_API_KEY", ANTHROPIC_API_KEY)) if not value]

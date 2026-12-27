@@ -1,0 +1,90 @@
+"""Offline tests for Coach OS calendar parsing and historical baseline aggregation."""
+from __future__ import annotations
+
+import sys
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from morning_check import parse_ics  # noqa: E402
+from historical_baseline import build_baseline  # noqa: E402
+
+
+def test_parse_ics_formats_timed_events_and_all_day_events():
+    source = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Arbetspass
+DTSTART;TZID=Europe/Stockholm:20261227T093000
+DTEND;TZID=Europe/Stockholm:20261227T180000
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Ledig dag
+DTSTART;VALUE=DATE:20261228
+DTEND;VALUE=DATE:20261229
+END:VEVENT
+END:VCALENDAR
+"""
+    events = parse_ics(source, "Arbetsschema", date(2026, 12, 27))
+
+    assert len(events) == 2
+    assert events[0]["summary"] == "Arbetspass"
+    assert events[0]["start"] == "09:30"
+    assert events[0]["end"] == "18:00"
+    assert events[0]["all_day"] is False
+    assert events[1]["summary"] == "Ledig dag"
+    assert events[1]["start"] == "heldag"
+    assert events[1]["all_day"] is True
+
+
+def test_parse_ics_unfolds_continued_summary():
+    source = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Träning med ett
+ långt namn
+DTSTART:20261227T070000
+DTEND:20261227T080000
+END:VEVENT
+END:VCALENDAR
+"""
+    events = parse_ics(source, "Träning", date(2026, 12, 27))
+    assert events[0]["summary"] == "Träning med ettlångt namn"
+    assert events[0]["start"] == "07:00"
+
+
+def test_baseline_aggregates_sessions_by_sport_without_filling_missing_metrics():
+    rows = [
+        {
+            "activity_id": 1, "start_local": "2026-10-01T08:00:00+02:00",
+            "sport": "running", "distance_km": 10, "duration_min": 55,
+            "pace_min_per_km": 5.5, "avg_hr": 150, "training_load": 90,
+            "has_details": True,
+        },
+        {
+            "activity_id": 2, "start_local": "2026-10-05T08:00:00+02:00",
+            "sport": "running", "distance_km": 8, "duration_min": 48,
+            "pace_min_per_km": 6, "avg_hr": 145, "training_load": None,
+            "has_details": False,
+        },
+        {
+            "activity_id": 3, "start_local": "2026-10-06T08:00:00+02:00",
+            "sport": "cycling", "distance_km": 30, "duration_min": 65,
+            "avg_hr": None, "training_load": 80, "has_details": True,
+        },
+    ]
+
+    baseline = build_baseline(rows, "2026-09-01", "2026-12-27")
+
+    assert baseline["total_sessions"] == 3
+    assert baseline["sessions_with_details"] == 2
+    running = baseline["by_sport"]["running"]
+    assert running["sessions"] == 2
+    assert running["total_distance_km"] == 18
+    assert running["total_duration_min"] == 103
+    assert running["median_run_pace_min_per_km"] == 5.75
+    assert running["median_avg_hr_bpm"] == 147.5
+    assert running["total_reported_training_load"] == 90
+    cycling = baseline["by_sport"]["cycling"]
+    assert cycling["median_avg_hr_bpm"] is None
+    assert cycling["sessions_with_details"] == 1
+    assert baseline["by_month_and_sport"]["2026-10 | running"]["sessions"] == 2

@@ -232,7 +232,7 @@ def run() -> int:
     week = start.isocalendar().week
     title = f"Veckoplan v{week} – {start.isoformat()}"
     existing = supabase("GET", "coach_messages", params={
-        "select": "title", "kind": "vecka", "title": f"eq.{title}", "limit": "1",
+        "select": "title", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
     })
     if existing:
         print("Weekly plan already exists; skipping to prevent duplicates.")

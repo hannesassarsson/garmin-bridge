@@ -127,7 +127,8 @@ def _mock_report_run(monkeypatch, module, hour, expected_kind):
 
     monkeypatch.setattr(module, "supabase", fake_supabase)
     monkeypatch.setattr(module, "fetch_calendars", lambda today: ([], []))
-    monkeypatch.setattr(module, "ask_claude", lambda *args: "Test rapport")
+    ask_name = "ask_evening" if expected_kind == "kvall" else "ask_claude"
+    monkeypatch.setattr(module, ask_name, lambda *args: "Test rapport")
     monkeypatch.setattr(module, "send_email", lambda title, report: sent.append((title, report)))
 
     assert module.run() == 0

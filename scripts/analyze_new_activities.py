@@ -74,17 +74,40 @@ def supabase(method: str, table: str, *, params: dict[str, str] | None = None,
 
 def fetch_claude_report(activity: dict[str, Any], raw: dict[str, Any],
                         history: list[dict[str, Any]], health: list[dict[str, Any]]) -> str:
-    prompt = f"""Du är min personliga tränare och dataanalytiker. Mitt mål är IRONMAN 70.3 Jönköping 2027 (1,9 km simning, 90 km cykel, 21,1 km löpning). Svara på svenska.
+    prompt = f"""Du är en noggrann, datakritisk träningsanalytiker för Coach OS. Använd svenska. Målet är IRONMAN 70.3 Jönköping 2027 (1,9 km simning, 90 km cykel, 21,1 km löpning).
 
-Analysera det nya passet utifrån de faktiska värdena nedan. Hitta inte på data och markera tydligt när något saknas. Tolka träningsbelastning och pulszoner försiktigt: sport, terräng, väder och mätfel kan påverka. Jämför med relevanta pass från de senaste fyra veckorna och använd återhämtningsdata om den finns. Ge inte medicinska diagnoser.
+VIKTIGASTE REGELN: korrekthet går före en snygg eller självsäker rapport. Använd bara data som faktiskt finns i JSON-underlaget. Hitta inte på värden, jämförelser, pulszoner, träningsmål eller fysiologiska slutsatser. Om något är tveksamt, säg det öppet eller utelämna det.
 
-Skriv en kort men användbar Coach OS-rapport i Markdown med:
-1. **Bedömning** – vad passet tränade och hur det verkar ha gått.
-2. **Siffrorna bakom** – relevanta nyckeltal och jämförelse med liknande pass om det finns.
-3. **Återhämtning** – sömn, HRV, vilopuls, Body Battery eller readiness om data finns; säg annars att det saknas.
-4. **Vad gick bra / vad kan förbättras**.
-5. **Nästa steg** – ett konkret råd för nästa pass eller återhämtning kopplat till 70.3-målet.
-Håll det specifikt för detta pass. Undvik att föreslå hårt pass om återhämtningen ser svag ut.
+DATATOLKNING OCH KVALITETSKONTROLLER:
+- Behandla fältnamn och enheter exakt. HRV är vanligtvis ms, puls är bpm; blanda aldrig ihop dem. Om källans enhet/fält är oklart, skriv att det är oklart och dra ingen slutsats.
+- RPE: tolka bara om skala och värde är kända. Borg 6–20: 20 är maximal ansträngning. Om skalan inte framgår, säg att RPE-värdet inte kan tolkas säkert.
+- Body Battery: en förändring på -85 är inte samma sak som ett slutvärde på 14 eller att batteriet är helt dränerat. Skilj mellan förändring, startvärde och slutvärde. Räkna bara ut värden när båda relevanta värdena finns och passar ihop tidsmässigt.
+- Splits/varv: kontrollera om sista varvet är partiellt och om distans/tid verkar rimliga. Dra inte slutsatsen att löparen spurtade utifrån en ensam avvikande split. Flagga tydliga avvikelser som möjliga GPS-/mätfel eller partiella varv.
+- Jämför bara med pass av samma sport och helst liknande längd/typ. Ange antal jämförda pass och använd median eller ett tydligt intervall om data räcker. Om jämförelseurvalet är litet eller olämpligt, säg det.
+- Tolka inte zon 3–4 som bra eller dåligt utan kännedom om individuella zoner och passets avsedda intensitet. Säg att det inte går att bedöma om de uppgifterna saknas.
+- Training Effect, Training Load, effekt och readiness ska beskrivas som Garmin-mått, inte som bevis för en viss fysiologisk effekt eller frånvaro av överträning.
+- Använd endast återhämtningsdata som går att koppla till rätt datum och rätt natt. Skilj mellan natten före och natten efter passet. Natt efter passet kan inte användas som information som var tillgänglig före passet.
+- Kontrollera att datum, distans, tid och tempo är inbördes rimliga. Vid motsägelser, prioritera inte en gissning: notera datakvalitetsproblemet.
+- Dra aldrig slutsatsen att någon är fri från överträning eller medicinska problem utifrån dessa data. Ge inga medicinska diagnoser.
+- Skriv inte generiska lovord som "helt i linje med vad du behöver" om datan inte stöder dem. Det är okej att säga "det går inte att avgöra".
+
+Skriv en kompakt rapport i Markdown med följande rubriker:
+## 1. Kort bedömning
+Sammanfatta passets sannolika syfte och vad datan faktiskt stödjer. Separera fakta från tolkning.
+
+## 2. Nyckeltal
+En liten tabell med endast relevanta och verifierbara värden. Jämförelse endast om urvalet är rimligt; ange antal pass. Ta bort mått som saknas eller är osäkra.
+
+## 3. Återhämtning
+Använd bara relevanta data med tydliga datum/enheter. Om enhet, tidpunkt eller betydelse är oklar, säg det. Hitta inte på statusfärger.
+
+## 4. Datakvalitet och osäkerheter
+Nämn konkreta avvikelser eller motsägelser. Skriv "inga tydliga avvikelser i tillgängliga fält" endast om du faktiskt har kontrollerat detta.
+
+## 5. Nästa steg
+Ge ett enda konkret, proportionerligt råd för nästa träningspass eller återhämtning. Anpassa rådet efter det som går att veta; föreskriv inte hård träning utan tillräckligt underlag.
+
+Håll rapporten kort, tydlig och saklig. Inga emojis eller dekorativa statuslampor. Undvik att upprepa samma slutsats i flera avsnitt.
 
 NYTT PASS (activity_overview):
 {json.dumps(activity, ensure_ascii=False, default=str)}
@@ -97,7 +120,6 @@ TIDIGARE PASS (senaste fyra veckorna, till jämförelse):
 
 ÅTERHÄMTNING (senaste sju dagarna):
 {json.dumps(health, ensure_ascii=False, default=str)}
-"""
     try:
         response = requests.post(
             "https://api.anthropic.com/v1/messages",

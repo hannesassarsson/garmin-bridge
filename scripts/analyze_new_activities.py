@@ -120,6 +120,7 @@ TIDIGARE PASS (senaste fyra veckorna, till jämförelse):
 
 ÅTERHÄMTNING (senaste sju dagarna):
 {json.dumps(health, ensure_ascii=False, default=str)}
+"""
     try:
         response = requests.post(
             "https://api.anthropic.com/v1/messages",

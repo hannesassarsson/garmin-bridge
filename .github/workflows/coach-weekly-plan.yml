@@ -41,5 +41,6 @@ jobs:
           COACH_EMAIL_FROM: ${{ secrets.COACH_EMAIL_FROM }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           SHARED_CALENDAR_ICS_URL: ${{ secrets.SHARED_CALENDAR_ICS_URL }}
+          TRAINING_CALENDAR_GITHUB_TOKEN: ${{ secrets.TRAINING_CALENDAR_GITHUB_TOKEN }}
           FORCE_RUN: ${{ inputs.force || 'false' }}
         run: python scripts/weekly_plan.py

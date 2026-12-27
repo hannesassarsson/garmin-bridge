@@ -234,7 +234,7 @@ def run() -> int:
     title = f"Veckoplan v{week} – {start.isoformat()}"
     # Query title first to avoid malformed duplicate filters rejecting the whole run.
     existing = supabase("GET", "coach_messages", params={
-        "select": "title", "title": f"eq.{title}", "limit": "1",
+        "select": "title", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
     })
     if existing:
         print("Weekly plan already exists; skipping to prevent duplicates.")

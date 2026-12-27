@@ -233,6 +233,7 @@ def run() -> int:
     week = start.isocalendar().week
     title = f"Veckoplan v{week} – {start.isoformat()}"
     # Query title first to avoid malformed duplicate filters rejecting the whole run.
+    print("Diagnostic: querying coach_messages for an existing plan title.")
     existing = supabase("GET", "coach_messages", params={
         "select": "title", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
     })

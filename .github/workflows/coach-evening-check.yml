@@ -1,9 +1,6 @@
 name: Coach OS evening check
 
 on:
-  push:
-    paths:
-      - scripts/.coach-os-one-off-test
   schedule:
     # 20:30 in Sweden in both standard time and daylight-saving time.
     - cron: "30 18 * * *"
@@ -43,5 +40,5 @@ jobs:
           COACH_EMAIL_TO: ${{ secrets.COACH_EMAIL_TO }}
           COACH_EMAIL_FROM: ${{ secrets.COACH_EMAIL_FROM }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
-          FORCE_RUN: ${{ inputs.force || (github.event_name == 'push' && 'true') || 'false' }}
+          FORCE_RUN: ${{ inputs.force || 'false' }}
         run: python scripts/evening_check.py

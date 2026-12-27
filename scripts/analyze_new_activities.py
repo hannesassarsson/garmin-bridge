@@ -18,7 +18,7 @@ import requests
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-3-5-haiku-latest"
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 COACH_EMAIL_TO = os.environ.get("COACH_EMAIL_TO", "")
 COACH_EMAIL_FROM = os.environ.get("COACH_EMAIL_FROM", "")

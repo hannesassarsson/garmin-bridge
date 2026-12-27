@@ -143,15 +143,23 @@ SÄKERHETS- OCH PLANERINGSREGLER:
 - Skilj fakta från tolkning. Saknade värden är inte noll. Garmin-load/Training Effect är inte medicinsk bedömning.
 - Använd endast faktiska siffror i underlaget. Hitta inte på sömn, HRV, vilopuls, readiness eller arbetstider.
 
-Rapportformat:
+FORMAT – KORT, TYDLIGT OCH LÄTTLÄST:
+- Håll hela rapporten ungefär 400–600 ord. Ingen lång inledning.
+- Använd vardaglig svenska. Förklara träningsord kort eller undvik dem.
+- Skriv aldrig råa databasfält eller tekniska namn som und_avg, hrv_last_night, training_load, aerobic_te eller liknande. Översätt till begriplig svenska, exempelvis "snittpuls", "återhämtning" och "träningsbelastning".
+- Inga stora tabeller. Använd korta punktlistor.
+- Börja med 2–3 rader: veckans fokus och ungefärlig total träningstid.
+- Dag för dag: en kort rad per dag med tid, pass, längd och intensitet. Lägg bara till arbetstid när den påverkar valet av pass.
+- Ta med simning, cykling, löpning och styrka enligt fasen och tillgänglig tid. Simning är prioriterad men får inte ersätta alla andra grenar utan tydlig anledning.
+- Om en kalender inte innehåller kommande träningspass betyder det inte att användaren bara ska simma. Föreslå en balanserad vecka utifrån tävlingsplanen, faktisk träning, återhämtning och arbetsschema. Säg till om kalenderdata saknas.
+- Avsluta med högst 3 korta punkter: vad som går bra, vad som bör justeras och nästa pass.
+- Redovisa osäkerheter i en enda kort mening, bara när något viktigt saknas.
+
+Rubriker:
 # Veckoplan v{week} · {start.isoformat()}–{end.isoformat()}
-## Förra veckan: utfall mot plan
-## Återhämtning och beredskap
+## Veckans fokus
 ## Plan dag för dag
-## Veckosumma och belastningskontroll
-## Vad gick bra / vad kan bli bättre
-## Nästa pass
-## Osäkerheter och datatäckning
+## Kort sammanfattning
 
 FÖREGÅENDE VECKANS PLAN (kan saknas):
 {previous_plan or "Ingen tidigare veckoplan hittades; jämför med senaste faktiska träningen och redovisa begränsningen."}
@@ -233,7 +241,6 @@ def run() -> int:
     week = start.isocalendar().week
     title = f"Veckoplan v{week} – {start.isoformat()}"
     # Query title first to avoid malformed duplicate filters rejecting the whole run.
-    print("Diagnostic: querying coach_messages for an existing plan title.")
     existing = supabase("GET", "coach_messages", params={
         "select": "title", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
     })

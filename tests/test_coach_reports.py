@@ -148,3 +148,29 @@ def test_evening_report_run_saves_supported_kind(monkeypatch):
     import evening_check
 
     _mock_report_run(monkeypatch, evening_check, 20, "kvall")
+
+
+def test_email_renderer_converts_markdown_tables_and_headings():
+    from email_formatting import markdown_to_email_html
+
+    report = """## Löpning per sport
+
+| Månad | Pass | Avstånd (km) |
+|---|---:|---:|
+| Sep | 16 | 117.2 |
+| Okt | 12 | 70.9 |
+
+**Trend:** Volym stabil.
+- Fortsätt lugnt
+- Prioritera återhämtning
+"""
+    rendered = markdown_to_email_html(report, "Historisk baslinje")
+
+    assert "<h2" in rendered
+    assert "<table" in rendered
+    assert "<th" in rendered
+    assert "<td" in rendered
+    assert "<strong>Trend:</strong>" in rendered
+    assert "<li" in rendered
+    assert "| Månad |" not in rendered
+    assert "---" not in rendered

@@ -1,38 +1,39 @@
 # Automatic Coach OS analysis
 
-The `Coach OS analysis` GitHub Actions workflow is separate from `Garmin sync`.
-It polls Supabase every 15 minutes, selects recent activities whose detail data is
-available, asks the Claude API for a Swedish training report, and inserts a
-`kind = pass` row into `public.coach_messages`. The existing database trigger
-should then deliver the Coach OS push notification.
+The `Coach OS analysis` GitHub Actions workflow is separate from `Garmin sync`. Every 15 minutes it checks recent activities with complete details, asks a cost-efficient Claude model for a structured Swedish training analysis, saves a `kind = pass` row in `public.coach_messages`, and sends the same report by email through Resend. The existing Supabase trigger should send the Coach OS push notification.
 
 ## Required GitHub Actions secrets
 
 Add these under **Settings → Secrets and variables → Actions → Secrets**:
 
-- `SUPABASE_URL`: the existing Supabase project URL.
-- `SUPABASE_SECRET_KEY`: the backend Supabase secret key (`sb_secret_...`), not the publishable key.
-- `ANTHROPIC_API_KEY`: a Claude Console Developer API key with available API credits.
+- `SUPABASE_URL`: Supabase project URL.
+- `SUPABASE_SECRET_KEY`: backend Supabase secret key, never the publishable key.
+- `ANTHROPIC_API_KEY`: Claude Console API key with API credits.
+- `RESEND_API_KEY`: Resend API key.
+- `COACH_EMAIL_TO`: destination email address.
+- `COACH_EMAIL_FROM`: verified sender, such as an address on a domain verified in Resend.
 
 Optional repository variable under **Settings → Secrets and variables → Actions → Variables**:
 
-- `CLAUDE_MODEL`: model ID available to the Console organization. Defaults to `claude-sonnet-4-5-20250929`.
+- `CLAUDE_MODEL`: model ID available to your Claude Console organization. Default is `claude-haiku-4-5-20251001` to keep per-pass analysis economical.
 
-Do not put any secret in source code or commit it to GitHub. Never reuse the browser's
-publishable Supabase key for this worker.
+Do not put secrets in source code or commit them to GitHub. Keep all keys in Actions secrets.
 
 ## Safe rollout
 
 1. Merge this change after review.
-2. Add the three required secrets before running the workflow.
-3. Optionally set `CLAUDE_MODEL` to a model available in your Console.
-4. Open **Actions → Coach OS analysis → Run workflow** to test once.
-5. Confirm one new row in `public.coach_messages` and that the existing push
-   trigger sends a notification. Push notifications on iPhone require Coach OS
-   to be added to the Home Screen and notifications to be enabled.
+2. Add the required secrets above.
+3. Verify the sender domain/address in Resend.
+4. Run **Actions → Coach OS analysis → Run workflow** once.
+5. Confirm the report appears in `public.coach_messages`, the existing push trigger sends a notification, and the email arrives.
 
-The worker only analyzes activities from the last seven days, requires
-`has_details = true`, processes at most five sessions per run, and checks for an
-existing `kind = pass` report before calling Claude. It does not modify
-`app.py`, Garmin authentication, or the existing `garmin-sync.yml` workflow.
-It does not retroactively analyze older activities outside that seven-day window.
+iPhone push notifications require Coach OS to be added to the Home Screen and notifications to be enabled.
+
+## Guardrails and limitations
+
+- The worker does not modify Garmin sync code or the existing `garmin-sync.yml`.
+- It only analyzes activities from the last seven days with `has_details = true`.
+- It processes at most five sessions per run and skips sessions that already have a `kind = pass` report.
+- Missing health metrics are stated as missing rather than invented.
+- Email delivery failures are logged separately and do not prevent the Coach OS report/push flow.
+- Production Supabase schema and trigger must be verified before enabling; this repository does not contain the live database configuration.

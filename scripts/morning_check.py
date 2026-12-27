@@ -71,7 +71,7 @@ def parse_ics(text: str, label: str, today):
                         def fmt(value):
                             if not value:
                                 return "okänd tid"
-                            match = re.match(r"^(\\d{8})T(\\d{6})", value)
+                            match = re.match(r"^(\d{8})T(\d{6})", value)
                             if match:
                                 try:
                                     return datetime.strptime(match.group(1) + "T" + match.group(2), "%Y%m%dT%H%M%S").strftime("%H:%M")
@@ -193,7 +193,7 @@ def run():
         return 0
     today = now.date()
     title = f"Morgoncheck – {today.isoformat()}"
-    existing = supabase("GET", "coach_messages", params={"select": "title", "kind": "eq.morning", "title": f"eq.{title}", "limit": "1"})
+    existing = supabase("GET", "coach_messages", params={"select": "title", "kind": "eq.morgon", "title": f"eq.{title}", "limit": "1"})
     if existing:
         print("Morning report already exists for today; skipping to prevent duplicates.")
         return 0
@@ -202,7 +202,7 @@ def run():
     activities = supabase("GET", "activity_overview", params={"select": "activity_id,start_local,sport,name,distance_km,duration_min,pace_min_per_km,avg_speed_kmh,avg_hr,max_hr,avg_power,training_load,aerobic_te,anaerobic_te,hr_zone1_s,hr_zone2_s,hr_zone3_s,hr_zone4_s,hr_zone5_s,has_details", "start_local": f"gte.{(today - timedelta(days=14)).isoformat()}", "order": "start_local.desc", "limit": "40"}) or []
     calendar_events, failures = fetch_calendars(today)
     report = ask_claude(today, health, activities, calendar_events, failures)
-    supabase("POST", "coach_messages", payload={"kind": "morning", "title": title, "body_md": report, "metrics": {"date": today.isoformat(), "health_days": len(health), "recent_activities": len(activities), "calendar_sources_failed": len(failures), "manual_test": FORCE_RUN}}, prefer="return=minimal")
+    supabase("POST", "coach_messages", payload={"kind": "morgon", "title": title, "body_md": report, "metrics": {"date": today.isoformat(), "health_days": len(health), "recent_activities": len(activities), "calendar_sources_failed": len(failures), "manual_test": FORCE_RUN}}, prefer="return=minimal")
     print("Morning report saved to coach_messages.")
     send_email(title, report)
     return 0

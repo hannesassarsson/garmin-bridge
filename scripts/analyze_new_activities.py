@@ -228,7 +228,8 @@ def markdown_to_email_html(report: str, title: str, activity: dict[str, Any]) ->
 </td></tr></table></body></html>"""
 
 def fetch_claude_report(activity: dict[str, Any], raw: dict[str, Any],
-                        history: list[dict[str, Any]], health: list[dict[str, Any]]) -> str:
+                        history: list[dict[str, Any]], health: list[dict[str, Any]],
+                        baseline: str = "") -> str:
     prompt = f"""Du är en noggrann, datakritisk träningsanalytiker för Coach OS. Använd svenska. Målet är IRONMAN 70.3 Jönköping 2027 (1,9 km simning, 90 km cykel, 21,1 km löpning).
 
 VIKTIGASTE REGELN: korrekthet går före en snygg eller självsäker rapport. Använd bara data som faktiskt finns i JSON-underlaget. Hitta inte på värden, jämförelser, pulszoner, träningsmål eller fysiologiska slutsatser. Om något är tveksamt, säg det öppet eller utelämna det.
@@ -270,7 +271,10 @@ NYTT PASS (activity_overview):
 GARMIN-RÅDATA FÖR PASSET (summary, details och splits):
 {json.dumps(raw, ensure_ascii=False, default=str)}
 
-TIDIGARE PASS (senaste fyra veckorna, till jämförelse):
+HISTORISK BASLINJE (sparad i Coach OS, använd som långsiktig referens om tillgänglig):
+{baseline or "Ingen historisk baslinjerapport hittades; dra inte slutsatser från en sådan."}
+
+TIDIGARE PASS (senaste 90 dagarna, valda för jämförelse):
 {json.dumps(history, ensure_ascii=False, default=str)}
 
 ÅTERHÄMTNING (senaste sju dagarna):
@@ -365,7 +369,7 @@ def run() -> int:
         print("No new detailed activities; all recent sessions already have reports.")
         return 0
 
-    history_since = (now - timedelta(days=28)).date().isoformat()
+    history_since = (now - timedelta(days=90)).date().isoformat()
     history = supabase(
         "GET", "activity_overview",
         params={
@@ -373,9 +377,20 @@ def run() -> int:
             "start_local": f"gte.{history_since}",
             "has_details": "eq.true",
             "order": "start_local.desc",
-            "limit": "80",
+            "limit": "250",
         },
     )
+    baseline_rows = supabase(
+        "GET", "coach_messages",
+        params={
+            "select": "title,body_md,metrics",
+            "kind": "eq.vecka",
+            "title": "like.Historisk träningsbaslinje*",
+            "order": "created_at.desc",
+            "limit": "1",
+        },
+    )
+    baseline_text = str(baseline_rows[0].get("body_md") or "") if baseline_rows else ""
     health_since = (now - timedelta(days=7)).date().isoformat()
     health = supabase(
         "GET", "health_overview",
@@ -402,8 +417,22 @@ def run() -> int:
             print(f"Activity {activity_id}: raw record missing; will retry next run.")
             continue
 
-        comparison = [row for row in history if int(row.get("activity_id", -1)) != activity_id][:40]
-        report = fetch_claude_report(activity, raw_rows[0], comparison, health)
+        same_sport = [
+            row for row in history
+            if int(row.get("activity_id", -1)) != activity_id
+            and str(row.get("sport") or "").lower() == str(activity.get("sport") or "").lower()
+        ]
+        target_distance = activity.get("distance_km")
+        if target_distance is not None:
+            def distance_gap(row):
+                value = row.get("distance_km")
+                try:
+                    return abs(float(value) - float(target_distance)) if value is not None else float("inf")
+                except (TypeError, ValueError):
+                    return float("inf")
+            same_sport.sort(key=distance_gap)
+        comparison = (same_sport or history)[:40]
+        report = fetch_claude_report(activity, raw_rows[0], comparison, health, baseline_text)
         sport = str(activity.get("sport") or "träning").replace("_", " ")
         date_text = str(activity.get("start_local") or "")[:10]
         title = f"Passanalys: {sport} – {date_text}".strip(" –")

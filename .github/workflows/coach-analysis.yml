@@ -29,6 +29,9 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          COACH_EMAIL_TO: ${{ secrets.COACH_EMAIL_TO }}
+          COACH_EMAIL_FROM: ${{ secrets.COACH_EMAIL_FROM }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           MAX_ACTIVITIES_PER_RUN: "5"
         run: python scripts/analyze_new_activities.py

@@ -2,7 +2,7 @@
 
 This worker is intentionally separate from Garmin Bridge's sync workflow. It never
 contacts Garmin and only processes activities whose detail payload is available.
-Required environment: SUPABASE_URL, SUPABASE_SECRET_KEY, ANTHROPIC_API_KEY.
+Required environment: SUPABASE_URL, SUPABASE_SECRET_KEY, ANTHROPIC_API_KEY, RESEND_API_KEY, COACH_EMAIL_TO, COACH_EMAIL_FROM.
 Optional: CLAUDE_MODEL, MAX_ACTIVITIES_PER_RUN.
 """
 from __future__ import annotations
@@ -12,17 +12,19 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import quote
 
 import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-5-20250929")
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+COACH_EMAIL_TO = os.environ.get("COACH_EMAIL_TO", "")
+COACH_EMAIL_FROM = os.environ.get("COACH_EMAIL_FROM", "")
 MAX_ACTIVITIES_PER_RUN = max(1, min(int(os.environ.get("MAX_ACTIVITIES_PER_RUN", "5")), 10))
 HTTP_TIMEOUT = 30
-ANALYSIS_MAX_TOKENS = 1400
+ANALYSIS_MAX_TOKENS = 1100
 
 OVERVIEW_FIELDS = (
     "activity_id,start_local,sport,name,distance_km,duration_min,moving_min,"
@@ -240,6 +242,32 @@ def run() -> int:
         )
         successes += 1
         print(f"Created Coach OS report for activity {activity_id}.")
+
+        # Email is an additional channel and must not break report/push delivery.
+        if RESEND_API_KEY and COACH_EMAIL_TO and COACH_EMAIL_FROM:
+            try:
+                email_response = requests.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {RESEND_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "from": COACH_EMAIL_FROM,
+                        "to": [COACH_EMAIL_TO],
+                        "subject": title,
+                        "text": report,
+                    },
+                    timeout=30,
+                )
+                if email_response.ok:
+                    print(f"Email sent for activity {activity_id}.")
+                else:
+                    print(f"Resend email failed for activity {activity_id}: HTTP {email_response.status_code}", file=sys.stderr)
+            except requests.RequestException as exc:
+                print(f"Resend email request failed for activity {activity_id} ({type(exc).__name__}).", file=sys.stderr)
+        else:
+            print("Email skipped: Resend settings are not configured.")
 
     print(f"Coach analysis finished: {successes}/{len(pending)} report(s) created.")
     return 0

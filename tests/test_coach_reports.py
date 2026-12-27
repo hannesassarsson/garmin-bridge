@@ -174,3 +174,37 @@ def test_email_renderer_converts_markdown_tables_and_headings():
     assert "<li" in rendered
     assert "| Månad |" not in rendered
     assert "---" not in rendered
+
+
+
+def test_weekly_calendar_parser_keeps_events_for_entire_requested_week():
+    from weekly_plan import parse_calendar_week
+
+    source = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Arbetspass
+DTSTART;TZID=Europe/Stockholm:20261229T070000
+DTEND;TZID=Europe/Stockholm:20261229T180000
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Simning
+DTSTART:20270102T090000
+DTEND:20270102T100000
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Utanför perioden
+DTSTART:20270104T090000
+DTEND:20270104T100000
+END:VEVENT
+END:VCALENDAR
+"""
+    events = parse_calendar_week(
+        source, "Kalender", date(2026, 12, 28), date(2027, 1, 3)
+    )
+
+    assert len(events) == 2
+    assert events[0]["date"] == "2026-12-29"
+    assert events[0]["start"] == "07:00"
+    assert events[0]["end"] == "18:00"
+    assert events[1]["date"] == "2027-01-02"
+    assert events[1]["start"] == "09:00"

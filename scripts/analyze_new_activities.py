@@ -72,6 +72,161 @@ def supabase(method: str, table: str, *, params: dict[str, str] | None = None,
     return response.json()
 
 
+
+def _inline_markdown(text: str) -> str:
+    """Convert a safe, small subset of Markdown to email-friendly HTML."""
+    import html
+    import re
+
+    value = html.escape(text.strip(), quote=True)
+    value = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", value)
+    value = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", value)
+    value = re.sub(r"`([^`]+)`", r'<code style="background:#eef3f7;padding:2px 5px;border-radius:4px;">\1</code>', value)
+    return value
+
+
+def markdown_to_email_html(report: str, title: str, activity: dict[str, Any]) -> str:
+    """Render Coach OS Markdown as a responsive, email-client-friendly HTML report."""
+    import html
+    import re
+
+    lines = report.splitlines()
+    rendered: list[str] = []
+    paragraph: list[str] = []
+    in_list = False
+    in_table = False
+
+    def flush_paragraph() -> None:
+        nonlocal paragraph
+        if paragraph:
+            text = " ".join(part.strip() for part in paragraph)
+            rendered.append(
+                '<p style="margin:0 0 14px;line-height:1.7;color:#d9e4ec;font-size:15px;">'
+                + _inline_markdown(text) + "</p>"
+            )
+            paragraph = []
+
+    def close_list() -> None:
+        nonlocal in_list
+        if in_list:
+            rendered.append("</ul>")
+            in_list = False
+
+    def close_table() -> None:
+        nonlocal in_table
+        if in_table:
+            rendered.append("</tbody></table>")
+            in_table = False
+
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            flush_paragraph()
+            close_list()
+            close_table()
+            i += 1
+            continue
+        if line.startswith("|") and line.endswith("|"):
+            flush_paragraph()
+            close_list()
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells):
+                i += 1
+                continue
+            if not in_table:
+                rendered.append('<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:13px;">')
+                rendered.append("<thead><tr>")
+                for cell in cells:
+                    rendered.append('<th align="left" style="padding:10px 8px;background:#153044;color:#8cecff;border:1px solid #29495b;">' + _inline_markdown(cell) + "</th>")
+                rendered.append("</tr></thead><tbody>")
+                in_table = True
+            else:
+                rendered.append("<tr>")
+                for cell in cells:
+                    rendered.append('<td style="padding:9px 8px;border:1px solid #29495b;color:#d9e4ec;vertical-align:top;">' + _inline_markdown(cell) + "</td>")
+                rendered.append("</tr>")
+            i += 1
+            continue
+        close_table()
+        heading = re.match(r"^(#{1,3})\s+(.+)$", line)
+        if heading:
+            flush_paragraph()
+            close_list()
+            level = len(heading.group(1))
+            if level == 1:
+                style = "font-size:23px;line-height:1.3;color:#8cecff;margin:26px 0 12px;padding-bottom:8px;border-bottom:1px solid #29495b;"
+            elif level == 2:
+                style = "font-size:18px;line-height:1.35;color:#8cecff;margin:22px 0 10px;"
+            else:
+                style = "font-size:16px;line-height:1.35;color:#f1f7fb;margin:18px 0 8px;"
+            rendered.append(f'<h{level} style="{style}">' + _inline_markdown(heading.group(2)) + f"</h{level}>")
+            i += 1
+            continue
+        if re.fullmatch(r"[-*_]{3,}", line):
+            flush_paragraph()
+            close_list()
+            rendered.append('<hr style="border:0;border-top:1px solid #29495b;margin:20px 0;">')
+            i += 1
+            continue
+        if re.match(r"^[-*+]\s+", line):
+            flush_paragraph()
+            if not in_list:
+                rendered.append('<ul style="padding-left:22px;margin:0 0 16px;color:#d9e4ec;">')
+                in_list = True
+            item = re.sub(r"^[-*+]\s+", "", line)
+            rendered.append('<li style="padding:0 0 8px 3px;line-height:1.65;">' + _inline_markdown(item) + "</li>")
+            i += 1
+            continue
+        close_list()
+        paragraph.append(line)
+        i += 1
+
+    flush_paragraph()
+    close_list()
+    close_table()
+
+    sport = str(activity.get("sport") or "Träning").replace("_", " ").strip().title()
+    date_text = str(activity.get("start_local") or "")[:10]
+    distance = activity.get("distance_km")
+    duration = activity.get("duration_min")
+    avg_hr = activity.get("avg_hr")
+    summary_items = []
+    for label, value, suffix in (
+        ("DISTANS", distance, " km"),
+        ("TID", duration, " min"),
+        ("MEDELPULS", avg_hr, " bpm"),
+    ):
+        if value is not None:
+            try:
+                display = f"{float(value):.1f}".rstrip("0").rstrip(".") if isinstance(value, (int, float)) else str(value)
+            except (TypeError, ValueError):
+                display = str(value)
+            summary_items.append(
+                '<td width="33.3%" style="padding:12px 8px;background:#102433;border:1px solid #29495b;text-align:center;">'
+                f'<div style="font-size:10px;letter-spacing:2px;color:#8ba8b8;">{html.escape(label)}</div>'
+                f'<div style="font-size:20px;font-weight:700;color:#f1f7fb;margin-top:6px;">{html.escape(display + suffix)}</div></td>'
+            )
+    summary = '<table role="presentation" cellpadding="0" cellspacing="6" style="width:100%;margin:16px 0 22px;"><tr>' + "".join(summary_items) + "</tr></table>" if summary_items else ""
+    safe_title = html.escape(title)
+    safe_sport = html.escape(sport)
+    safe_date = html.escape(date_text)
+    content = "".join(rendered)
+    return f"""<!doctype html>
+<html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#071018;font-family:Arial,Helvetica,sans-serif;color:#d9e4ec;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#071018;padding:24px 10px;"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;background:#0b1722;border:1px solid #203c4d;">
+<tr><td style="padding:28px 26px 20px;background:#0e2230;border-bottom:3px solid #45d9ee;">
+<div style="font-size:11px;letter-spacing:3px;font-weight:bold;color:#63e7f5;">COACH OS&nbsp; / &nbsp;TRÄNINGSRAPPORT</div>
+<h1 style="font-size:27px;line-height:1.25;color:#f1f7fb;margin:14px 0 8px;">{safe_title}</h1>
+<div style="font-size:14px;color:#9eb8c7;">{safe_sport}{(" &bull; " + safe_date) if date_text else ""}</div>
+</td></tr>
+<tr><td style="padding:8px 26px 28px;">{summary}{content}
+<div style="margin-top:30px;padding-top:14px;border-top:1px solid #29495b;font-size:11px;line-height:1.6;color:#7895a6;">Coach OS · Automatisk träningsanalys baserad på tillgänglig Garmin-data. Tolkningar kan vara osäkra om underlaget är ofullständigt.</div>
+</td></tr></table>
+</td></tr></table></body></html>"""
+
 def fetch_claude_report(activity: dict[str, Any], raw: dict[str, Any],
                         history: list[dict[str, Any]], health: list[dict[str, Any]]) -> str:
     prompt = f"""Du är en noggrann, datakritisk träningsanalytiker för Coach OS. Använd svenska. Målet är IRONMAN 70.3 Jönköping 2027 (1,9 km simning, 90 km cykel, 21,1 km löpning).
@@ -291,6 +446,7 @@ def run() -> int:
                         "to": [COACH_EMAIL_TO],
                         "subject": title,
                         "text": report,
+                        "html": markdown_to_email_html(report, title, activity),
                     },
                     timeout=30,
                 )

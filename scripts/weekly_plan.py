@@ -231,8 +231,9 @@ def run() -> int:
     end = start + timedelta(days=6)
     week = start.isocalendar().week
     title = f"Veckoplan v{week} – {start.isoformat()}"
+    # Query title first to avoid malformed duplicate filters rejecting the whole run.
     existing = supabase("GET", "coach_messages", params={
-        "select": "title", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
+        "select": "title", "title": f"eq.{title}", "limit": "1",
     })
     if existing:
         print("Weekly plan already exists; skipping to prevent duplicates.")
@@ -249,8 +250,9 @@ def run() -> int:
     }) or []
     previous = supabase("GET", "coach_messages", params={
         "select": "title,body_md,metrics", "kind": "eq.vecka",
-        "title": "ilike.Veckoplan*", "order": "created_at.desc", "limit": "1",
+        "order": "created_at.desc", "limit": "20",
     }) or []
+    previous = [row for row in previous if str(row.get("title", "")).startswith("Veckoplan v")]
     previous_plan = previous[0].get("body_md", "") if previous else ""
     calendar_events, failures = fetch_calendars(start, end)
     report = ask_claude(today, start, end, health, activities, calendar_events, failures, previous_plan)

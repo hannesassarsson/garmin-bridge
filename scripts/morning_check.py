@@ -71,12 +71,13 @@ def parse_ics(text: str, label: str, today):
                         def fmt(value):
                             if not value:
                                 return "okänd tid"
-                            digits = re.sub(r"[^0-9]", "", value)
-                            if len(digits) >= 15:
+                            match = re.match(r"^(\\d{8})T(\\d{6})", value)
+                            if match:
                                 try:
-                                    return datetime.strptime(digits[:15], "%Y%m%dT%H%M%S").strftime("%H:%M")
+                                    return datetime.strptime(match.group(1) + "T" + match.group(2), "%Y%m%dT%H%M%S").strftime("%H:%M")
                                 except ValueError:
                                     pass
+                            digits = re.sub(r"[^0-9]", "", value)
                             return "heldag" if len(digits) == 8 else value
                         events.append({
                             "calendar": label, "date": event_day.isoformat(),

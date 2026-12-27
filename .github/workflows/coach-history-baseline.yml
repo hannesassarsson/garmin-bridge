@@ -1,9 +1,6 @@
 name: Coach OS historical baseline
 
 on:
-  push:
-    paths:
-      - scripts/.coach-os-one-off-test
   workflow_dispatch:
 
 permissions:

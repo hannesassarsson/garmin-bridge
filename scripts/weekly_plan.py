@@ -23,6 +23,7 @@ COACH_EMAIL_FROM = os.environ.get("COACH_EMAIL_FROM", "")
 FORCE_RUN = os.environ.get("FORCE_RUN", "false").lower() == "true"
 TIMEOUT = 25
 CALENDARS = {
+    **({"Gemensam kalender": os.environ["SHARED_CALENDAR_ICS_URL"]} if os.environ.get("SHARED_CALENDAR_ICS_URL", "").strip() else {}),
     "Arbetsschema": "https://arbetsschema-33dd26fe.vercel.app/XzJUuUWWgchOfY08.ics",
     "Studier": "https://cloud.timeedit.net/se_mau/web/ipastudent/ri666XQZ702Z5QQv4u001et6y6Yb00nQ1Yk1Y0gQ7078Z55ZQd6Z1l01ZB1Q87n7j8A4m48CBn035C4594F8359Ck482m47t9nBC979C8009CA.ics",
     "Träningskalender": "https://raw.githubusercontent.com/hannesassarsson/-training-calendar/main/training.ics",

@@ -116,8 +116,19 @@ TIDIGARE PASS (senaste fyra veckorna, till jämförelse):
     except requests.RequestException as exc:
         raise WorkerError(f"Claude API request failed ({type(exc).__name__})") from None
     if not response.ok:
-        # Never log request bodies, API keys, or the full upstream error payload.
-        raise WorkerError(f"Claude API returned HTTP {response.status_code}")
+        # Log only the upstream error type and a short message. Never log keys,
+        # request bodies, or workout data.
+        try:
+            error_payload = response.json().get("error", {})
+            error_type = str(error_payload.get("type", "unknown"))[:80]
+            error_message = str(error_payload.get("message", "No error message returned"))[:300]
+        except (ValueError, AttributeError):
+            error_type = "unknown"
+            error_message = "Anthropic did not return a readable error payload"
+        raise WorkerError(
+            f"Claude API returned HTTP {response.status_code} "
+            f"({error_type}): {error_message}. Model configured: {CLAUDE_MODEL}"
+        )
     result = response.json()
     text_parts = [
         block.get("text", "")

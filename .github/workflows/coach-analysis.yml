@@ -1,0 +1,37 @@
+name: Coach OS analysis
+
+on:
+  schedule:
+    # Poll independently of Garmin sync; never makes requests to Garmin.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coach-os-analysis
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install worker dependency
+        run: python -m pip install "requests>=2.31,<3"
+      - name: Analyze new activities and publish Coach OS reports
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          COACH_EMAIL_TO: ${{ secrets.COACH_EMAIL_TO }}
+          COACH_EMAIL_FROM: ${{ secrets.COACH_EMAIL_FROM }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          MAX_ACTIVITIES_PER_RUN: "5"
+        run: python scripts/analyze_new_activities.py

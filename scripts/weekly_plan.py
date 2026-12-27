@@ -254,6 +254,9 @@ VECKOPLAN:
 
 
 def publish_training_calendar(sessions: list[dict], start: date, end: date) -> None:
+    if not sessions:
+        print("Calendar not changed: no validated sessions were extracted; existing events are preserved.")
+        return
     token = os.environ.get("TRAINING_CALENDAR_GITHUB_TOKEN", "").strip()
     if not token:
         print("Calendar not published: add TRAINING_CALENDAR_GITHUB_TOKEN as a repository Actions secret.")

@@ -192,11 +192,10 @@ def run():
         return 0
     today = now.date()
     title = f"Morgoncheck – {today.isoformat()}"
-    if not FORCE_RUN:
-        existing = supabase("GET", "coach_messages", params={"select": "title", "kind": "eq.morning", "title": f"eq.{title}", "limit": "1"})
-        if existing:
-            print("Morning report already exists for today; skipping.")
-            return 0
+    existing = supabase("GET", "coach_messages", params={"select": "title", "kind": "eq.morning", "title": f"eq.{title}", "limit": "1"})
+    if existing:
+        print("Morning report already exists for today; skipping to prevent duplicates.")
+        return 0
 
     health = supabase("GET", "health_overview", params={"select": "*", "day": f"gte.{(today - timedelta(days=7)).isoformat()}", "order": "day.desc", "limit": "8"}) or []
     activities = supabase("GET", "activity_overview", params={"select": "activity_id,start_local,sport,name,distance_km,duration_min,pace_min_per_km,avg_speed_kmh,avg_hr,max_hr,avg_power,training_load,aerobic_te,anaerobic_te,hr_zone1_s,hr_zone2_s,hr_zone3_s,hr_zone4_s,hr_zone5_s,has_details", "start_local": f"gte.{(today - timedelta(days=14)).isoformat()}", "order": "start_local.desc", "limit": "40"}) or []

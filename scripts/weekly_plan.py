@@ -50,7 +50,8 @@ def supabase(method: str, table: str, *, params=None, payload=None, prefer=None)
     except requests.RequestException as exc:
         raise WorkerError(f"Supabase request failed ({type(exc).__name__})") from None
     if not response.ok:
-        raise WorkerError(f"Supabase {method} {table} returned HTTP {response.status_code}")
+        detail = " ".join(response.text.split())[:300]
+        raise WorkerError(f"Supabase {method} {table} returned HTTP {response.status_code}: {detail}")
     return response.json() if response.text else None
 
 

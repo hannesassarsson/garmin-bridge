@@ -363,10 +363,12 @@ def run() -> int:
     title = f"Veckoplan v{week} – {start.isoformat()}"
     # Query title first to avoid malformed duplicate filters rejecting the whole run.
     existing = supabase("GET", "coach_messages", params={
-        "select": "title", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
+        "select": "title,body_md", "kind": "eq.vecka", "title": f"eq.{title}", "limit": "1",
     })
     if existing:
-        print("Weekly plan already exists; skipping to prevent duplicates.")
+        print("Weekly plan already exists; publishing its sessions to the calendar without creating a duplicate report.")
+        sessions = extract_sessions(existing[0].get("body_md", ""), start, end)
+        publish_training_calendar(sessions, start, end)
         return 0
 
     activities = supabase("GET", "activity_overview", params={

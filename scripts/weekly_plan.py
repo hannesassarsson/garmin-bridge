@@ -202,6 +202,127 @@ Skriv ett användbart schema för hela veckan. Varje träningspass ska ha en bes
     return report
 
 
+
+
+def calendar_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def extract_sessions(report: str, start: date, end: date) -> list[dict]:
+    """Ask Claude to turn the prose plan into validated, calendar-ready sessions."""
+    prompt = f"""Extrahera ENDAST konkreta träningspass ur veckoplanen nedan till JSON.
+Returnera exakt ett JSON-objekt: {{"sessions":[{{"date":"YYYY-MM-DD","start":"HH:MM","end":"HH:MM","summary":"kort passnamn","description":"kort beskrivning på svenska"}}]}}
+Ta inte med vila, råd eller kalenderåtaganden. Varje pass måste ha ett uttryckligt datum och starttid. Om ett pass saknar säker tid, utelämna det. Datum måste vara mellan {start.isoformat()} och {end.isoformat()}. Lokal svensk tid. Inga markdown-staket.
+VECKOPLAN:
+{report}"""
+    try:
+        response = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+            json={"model": CLAUDE_MODEL, "max_tokens": 1800, "messages": [{"role": "user", "content": prompt}]},
+            timeout=90,
+        )
+        response.raise_for_status()
+        raw = "".join(b.get("text", "") for b in response.json().get("content", []) if b.get("type") == "text").strip()
+        data = json.loads(raw)
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        raise WorkerError(f"Could not extract calendar sessions ({type(exc).__name__})") from None
+    if not isinstance(data, dict) or not isinstance(data.get("sessions"), list):
+        raise WorkerError("Calendar session extraction returned invalid JSON structure")
+    validated = []
+    seen = set()
+    for item in data["sessions"]:
+        try:
+            day = date.fromisoformat(item["date"])
+            st = datetime.strptime(item["start"], "%H:%M").time()
+            en = datetime.strptime(item["end"], "%H:%M").time()
+            summary = str(item["summary"]).strip()[:100]
+            description = str(item.get("description", "")).strip()[:700]
+        except (KeyError, ValueError, TypeError):
+            raise WorkerError("A calendar session had an invalid date, time, or title")
+        if not (start <= day <= end) or not summary or en <= st:
+            raise WorkerError("A calendar session failed date/time validation")
+        duration = (datetime.combine(day, en) - datetime.combine(day, st)).total_seconds() / 60
+        if duration < 15 or duration > 240:
+            raise WorkerError("A calendar session duration was outside the safe 15–240 minute range")
+        key = (day.isoformat(), st.strftime("%H:%M"))
+        if key in seen:
+            raise WorkerError("Duplicate calendar session start time")
+        seen.add(key)
+        validated.append({"date": day.isoformat(), "start": st.strftime("%H:%M"), "end": en.strftime("%H:%M"), "summary": summary, "description": description})
+    return validated
+
+
+def publish_training_calendar(sessions: list[dict], start: date, end: date) -> None:
+    token = os.environ.get("TRAINING_CALENDAR_GITHUB_TOKEN", "").strip()
+    if not token:
+        print("Calendar not published: add TRAINING_CALENDAR_GITHUB_TOKEN as a repository Actions secret.")
+        return
+    api = "https://api.github.com/repos/hannesassarsson/-training-calendar/contents/training.ics"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    try:
+        response = requests.get(api, headers=headers, timeout=30)
+        response.raise_for_status()
+        current = response.json()
+        import base64
+        old_text = base64.b64decode(current["content"]).decode("utf-8")
+    except (requests.RequestException, KeyError, ValueError) as exc:
+        raise WorkerError(f"Could not read training calendar for update ({type(exc).__name__})") from None
+
+    blocks = re.findall(r"BEGIN:VEVENT.*?END:VEVENT", old_text, flags=re.S)
+    kept = []
+    training_words = re.compile(r"(sim|swim|cykel|bike|löp|lop|run|styrka|crossfit|intervall|distans|tempo|brick|kombipass|återhämtningspass|återhämtning)", re.I)
+    for block in blocks:
+        start_match = re.search(r"^DTSTART(?:;[^:]*)?:(\d{8})(?:T\d{6}Z?)?", block, re.M)
+        if not start_match:
+            kept.append(block)
+            continue
+        try:
+            event_day = datetime.strptime(start_match.group(1), "%Y%m%d").date()
+        except ValueError:
+            kept.append(block)
+            continue
+        done = re.search(r"GENOMFÖRT", block, re.I)
+        summary_match = re.search(r"^SUMMARY:(.*)$", block, re.M)
+        summary = summary_match.group(1) if summary_match else ""
+        is_planned_training = bool(training_words.search(summary))
+        if start <= event_day <= end and is_planned_training and not done:
+            continue
+        kept.append(block)
+
+    new_blocks = []
+    for item in sessions:
+        day = date.fromisoformat(item["date"])
+        st = datetime.strptime(item["start"], "%H:%M")
+        en = datetime.strptime(item["end"], "%H:%M")
+        uid = f"coach-os-{day.isoformat()}-{st:%H%M}@hannesassarsson"
+        new_blocks.append("\n".join([
+            "BEGIN:VEVENT",
+            f"UID:{uid}",
+            f"DTSTAMP:{datetime.now(TZ).strftime('%Y%m%dT%H%M%S')}",
+            f"DTSTART;TZID=Europe/Stockholm:{day:%Y%m%d}T{st:%H%M%S}",
+            f"DTEND;TZID=Europe/Stockholm:{day:%Y%m%d}T{en:%H%M%S}",
+            f"SUMMARY:{calendar_escape(item['summary'])}",
+            f"DESCRIPTION:{calendar_escape(item['description'] + ' · Inlagt automatiskt av Coach OS.')}",
+            "END:VEVENT",
+        ]))
+
+    header = old_text.split("BEGIN:VEVENT", 1)[0]
+    footer = ""
+    if "END:VCALENDAR" in old_text:
+        footer = "END:VCALENDAR"
+    content = header + "\r\n".join(kept + new_blocks) + "\r\n" + footer + "\r\n"
+    payload = {"message": f"Coach OS: uppdatera träningsplan {start.isoformat()}–{end.isoformat()}", "content": base64.b64encode(content.encode("utf-8")).decode("ascii"), "sha": current["sha"]}
+    try:
+        result = requests.put(api, headers=headers, json=payload, timeout=30)
+        if not result.ok:
+            raise WorkerError(f"GitHub calendar update returned HTTP {result.status_code}")
+    except requests.RequestException as exc:
+        raise WorkerError(f"Could not publish training calendar ({type(exc).__name__})") from None
+    print(f"Training calendar updated with {len(sessions)} sessions for {start.isoformat()} to {end.isoformat()}.")
+
+
+
 def send_email(title: str, report: str):
     if not (RESEND_API_KEY and COACH_EMAIL_TO and COACH_EMAIL_FROM):
         print("Email skipped: Resend settings are not configured.")
@@ -265,6 +386,8 @@ def run() -> int:
     previous_plan = previous[0].get("body_md", "") if previous else ""
     calendar_events, failures = fetch_calendars(start, end)
     report = ask_claude(today, start, end, health, activities, calendar_events, failures, previous_plan)
+    sessions = extract_sessions(report, start, end)
+    publish_training_calendar(sessions, start, end)
     metrics = {
         "plan_start": start.isoformat(), "plan_end": end.isoformat(), "iso_week": week,
         "activity_rows": len(activities), "health_days": len(health),

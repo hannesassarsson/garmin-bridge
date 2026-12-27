@@ -1,9 +1,10 @@
 name: Coach OS analysis
 
 on:
-  schedule:
-    # Poll independently of Garmin sync; never makes requests to Garmin.
-    - cron: "*/15 * * * *"
+  # Run after Garmin sync completes; no 15-minute polling loop.
+  workflow_run:
+    workflows: ["Garmin sync"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   analyze:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

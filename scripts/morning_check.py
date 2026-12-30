@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from datetime import datetime, timedelta, timezone, time as dtime
+from datetime import date, datetime, timedelta, timezone, time as dtime
 from zoneinfo import ZoneInfo
 
 import requests
@@ -124,9 +124,14 @@ def parse_ics(text: str, label: str, today):
     return events
 
 
+STUDIES_START = date(2027, 1, 18)  # polisprogrammet börjar; TimeEdit visar kursen tidigare
+
+
 def fetch_calendars(today):
     result, failures = [], []
     for label, url in CALENDARS.items():
+        if label == "Studier" and today + timedelta(days=1) < STUDIES_START:
+            continue
         try:
             r = requests.get(url, timeout=TIMEOUT)
             r.raise_for_status()
@@ -143,7 +148,7 @@ UPPGIFT: Skriv dagens morgoncheck för {day_label(today)} ({today.isoformat()}).
 FORMAT
 - Finns något särskilt idag i kalendrarna (studier, möte, ovanligt lång eller sen arbetsdag, två arbetspass, väldigt tidig start imorgon): börja med en egen rad per händelse (högst 3) i formen "## 📌 Idag: <händelse> <tid eller hela dagen>". Viktiga saker de närmaste 2–3 dagarna som kräver förberedelse får en rad "📅 Kommande: <händelse> <veckodag> <tid>". Finns inget särskilt: hoppa över de raderna helt.
 - Sedan löpande text i 2–3 korta stycken, högst cirka 130 ord (📌/📅-raderna räknas inte): börja med "God morgon Hannes!" och dagens viktigaste besked. Natten (sömn i timmar och poäng, HRV mot baslinjen, vilopuls mot snittet, Body Battery, beredskap). Dagen (arbetspass med tider, planerat pass ur Träningskalender med tid). En tydlig rekommendation med watt eller puls, och ett Plan B om kroppen känns tung. Återhämtningen går före planen.
-- Avsluta med en kort, peppande mening.
+- Avsluta ALLTID med Plan B (en mening) och sedan en kort, peppande slutmening.
 - Inga tabeller, inga numrerade rubriker.
 - Rubrik: "Morgoncheck – {day_label(today)}", eller "📌 <händelse> – Morgoncheck {day_label(today)}" om något särskilt händer idag.
 {TITLE_RULE}

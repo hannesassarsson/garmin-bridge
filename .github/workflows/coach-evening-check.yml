@@ -2,9 +2,14 @@ name: Coach OS evening check
 
 on:
   schedule:
-    # 20:30 in Sweden in both standard time and daylight-saving time.
+    # About 20:00–21:30 in Sweden; the script sends once per day.
+    - cron: "0 19 * * *"
     - cron: "30 18 * * *"
     - cron: "30 19 * * *"
+    - cron: "30 20 * * *"
+  workflow_run:
+    workflows: ["Garmin sync"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       force:

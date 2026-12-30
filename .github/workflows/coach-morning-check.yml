@@ -2,9 +2,15 @@ name: Coach OS morning check
 
 on:
   schedule:
-    # 08:30 in Sweden in both standard time and daylight-saving time.
+    # From about 07:00 in Sweden (winter and summer time). GitHub often starts
+    # scheduled runs late, so there are several slots; the script sends once per day.
+    - cron: "0 5 * * *"
+    - cron: "0 6 * * *"
     - cron: "30 6 * * *"
     - cron: "30 7 * * *"
+  workflow_run:
+    workflows: ["Garmin sync"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       force:

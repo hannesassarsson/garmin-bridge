@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from morning_check import (
     TZ, SUPABASE_URL, SUPABASE_KEY, ANTHROPIC_API_KEY, CLAUDE_MODEL,
     RESEND_API_KEY, COACH_EMAIL_TO, COACH_EMAIL_FROM, FORCE_RUN,
-    WorkerError, supabase, fetch_calendars,
+    WorkerError, supabase, fetch_calendars, COACH_STYLE, day_label, already_sent,
 )
 
 import requests
@@ -28,12 +28,15 @@ Regler:
 - Om imorgon har ett långt arbetspass (cirka 10 timmar eller mer), föreslå vila eller högst 45 min lätt träning.
 - Ingen hård träning två dagar i rad. Prioritera återhämtning och en hållbar Ironman-progression.
 
+{COACH_STYLE}
+
 Struktur:
-1. **Dagen i korthet** – genomförda pass och verifierbara nyckeltal.
-2. **Återhämtning** – sömn, HRV, vilopuls och readiness endast om tillgängliga.
-3. **Vad det betyder** – balanserad tolkning av träningsbelastning.
-4. **Imorgon** – kalenderåtaganden och ett konkret förslag på nästa pass med tid/längd/intensitet.
-5. **Datakvalitet** – saknade data eller kalendrar.
+- Första meningen: det viktigaste om dagen eller morgondagen (t.ex. tidig start, långt pass).
+- **Idag:** planerat mot genomfört (gren, tid, distans), och om lugna pass faktiskt gick lugnt. Arbetsdagens längd.
+- **Kroppen:** stress, Body Battery, sömn och HRV i natt (bara det som finns).
+- **Imorgon:** arbetspass med tider och planerat pass med tid och kärnan i upplägget (watt/puls).
+- **Ikväll:** ett eller två konkreta råd, t.ex. läggdags eller vad som ska förberedas.
+- Saknas data eller en kalenderkälla: en kort rad sist.
 
 ÅTERHÄMTNING (senaste 8 dagar):
 {health}
@@ -47,7 +50,7 @@ KALENDERHÄNDELSER (idag och imorgon):
 KALENDERKÄLLOR SOM INTE KUNDE HÄMTAS:
 {calendar_failures}
 
-Avsluta med en konkret rekommendation för ikväll och en för imorgon. Var uppmuntrande men saklig."""
+Avsluta med en kort, peppande mening om vad dagen byggde mot Jönköping."""
     try:
         r = requests.post(
             "https://api.anthropic.com/v1/messages",
@@ -99,13 +102,13 @@ def run():
     if missing:
         raise WorkerError("Missing required environment variables: " + ", ".join(missing))
     now = datetime.now(TZ)
-    if not FORCE_RUN and not (now.hour == 20 and 30 <= now.minute < 45):
+    # Accept a late GitHub schedule up to midnight; once per day.
+    if not FORCE_RUN and not (19 <= now.hour <= 23):
         print(f"Outside evening window ({now:%H:%M} Europe/Stockholm); skipping.")
         return 0
     today = now.date()
-    title = f"Kvällsrapport – {today.isoformat()}"
-    existing = supabase("GET", "coach_messages", params={"select": "title", "kind": "eq.kvall", "title": f"eq.{title}", "limit": "1"})
-    if existing:
+    title = f"Kvällscheck – {day_label(today)}"
+    if already_sent("kvall", today):
         print("Evening report already exists for today; skipping to prevent duplicates.")
         return 0
 

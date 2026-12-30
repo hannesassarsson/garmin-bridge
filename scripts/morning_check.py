@@ -1,10 +1,10 @@
-"""Create a daily Coach OS morning briefing at 08:30 Europe/Stockholm."""
+"""Create the daily Coach OS morning check (from about 07:00 Europe/Stockholm, once per day)."""
 from __future__ import annotations
 
 import os
 import re
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone, time as dtime
 from zoneinfo import ZoneInfo
 
 import requests
@@ -15,7 +15,7 @@ TZ = ZoneInfo("Europe/Stockholm")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-haiku-4-5-20251001"
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-sonnet-5-6"
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 COACH_EMAIL_TO = os.environ.get("COACH_EMAIL_TO", "")
 COACH_EMAIL_FROM = os.environ.get("COACH_EMAIL_FROM", "")
@@ -26,6 +26,27 @@ CALENDARS = {
     "Träningskalender": "https://raw.githubusercontent.com/hannesassarsson/-training-calendar/main/training.ics",
 }
 TIMEOUT = 25
+
+COACH_STYLE = """Ton och stil (viktigt):
+- Du är Hannes personliga coach och största supporter på vägen mot Jönköping. Skriv personligt, engagerat och peppande, som en coach som följer hans resa, inte som en automatisk rapport. Emojis med måtta (💪🔥🏊‍♂️🚴‍♂️🏃‍♂️).
+- Beröm bara det som datan visar (kontinuitet, lugn puls, bra sömn, genomfört trots lång arbetsdag räknas också). Hitta aldrig på värden eller jämförelser.
+- Återhämtning är en del av träningen, inte ett straff: förklara kort varför när vila eller ett lugnare pass är rätt.
+- Texten läses som en notis i mobilen: börja med den viktigaste meningen, högst cirka 150 ord, korta fetstilta rubriker och korta punkter, inga tabeller.
+- Fakta om Hannes: FTP 255 W, 83 kg. Zon 2 cykel 140–165 W och puls under ca 140, sweet spot 225–240 W. Lugn löpning puls under ca 150, långpass under ca 157. HRV-baslinjen finns i datan (hrv_baseline_low/high). Han är i basfasen till slutet av mars. Simning är svagaste grenen.
+- Han tenderar att köra lugna pass för hårt: säg det vänligt men ärligt när datan visar det."""
+
+WEEKDAYS = ["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"]
+
+
+def day_label(d):
+    return f"{WEEKDAYS[d.weekday()]} {d.day}/{d.month}"
+
+
+def already_sent(kind, today):
+    """True if a report of this kind already exists for today (Stockholm), whoever wrote it."""
+    start = datetime.combine(today, dtime.min, TZ).astimezone(timezone.utc).isoformat()
+    rows = supabase("GET", "coach_messages", params={"select": "id", "kind": f"eq.{kind}", "created_at": f"gte.{start}", "limit": "1"})
+    return bool(rows)
 
 
 class WorkerError(RuntimeError):
@@ -123,13 +144,15 @@ Regler:
 - Tidig start före 07:00: prioritera sömn och undvik hårt pass sent kvällen före.
 - Inga hårda pass två dagar i rad. Håll huvuddelen lugn och öka inte belastningen aggressivt.
 
+{COACH_STYLE}
+
 Struktur:
-1. **Dagens läge** – sömn, HRV, vilopuls och readiness endast om tillgängliga, med datum och enheter.
-2. **Kalender och tidsfönster** – dagens kända åtaganden och vad som faktiskt är okänt.
-3. **Dagens träningsrekommendation** – disciplin, längd, intensitet och förslag på tid.
-4. **Varför** – koppling till Ironman-planen och återhämtningen.
-5. **Plan B** – alternativ om dagen blir full.
-6. **Datakvalitet** – saknade synkar eller kalenderkällor.
+- Första meningen: dagens viktigaste besked (kör som planerat, lugnare eller vila) och något särskilt idag.
+- **Natten:** sömn, HRV mot baslinjen, vilopuls, readiness (bara det som finns, med siffror).
+- **Dagen:** arbetspass med tider och planerat träningspass ur träningskalendern.
+- **Dagens pass:** gren, längd, intensitet (watt/puls) och tid. Återhämtningen går före planen.
+- **Plan B:** kort, om dagen blir full eller kroppen känns tung.
+- Nämn saknad data eller kalenderkälla som inte gick att hämta i en kort rad sist.
 
 ÅTERHÄMTNING (health_overview, senaste 8 dagar):
 {health}
@@ -143,7 +166,7 @@ KALENDERHÄNDELSER (idag och imorgon):
 KALENDERKÄLLOR SOM INTE KUNDE HÄMTAS:
 {calendar_failures}
 
-Skriv kort och använd bara konkreta siffror som finns i datan. Avsluta med en enda tydlig rekommendation för idag."""
+Avsluta med en kort, peppande mening som gör honom sugen på dagens pass."""
     try:
         r = requests.post("https://api.anthropic.com/v1/messages",
             headers={"x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
@@ -176,7 +199,7 @@ def send_email(title, report):
                 "to": [COACH_EMAIL_TO],
                 "subject": title,
                 "text": report,
-                "html": markdown_to_email_html(report, title, "COACH OS · MORONRAPPORT"),
+                "html": markdown_to_email_html(report, title, "COACH OS · MORGONCHECK"),
             },
             timeout=30,
         )
@@ -193,13 +216,14 @@ def run():
         raise WorkerError("Missing required environment variables: " + ", ".join(missing))
 
     now = datetime.now(TZ)
-    if not FORCE_RUN and not (now.hour == 8 and 30 <= now.minute < 45):
+    # GitHub's schedule is often hours late, so accept any run in the morning
+    # half of the day and rely on the once-per-day check below.
+    if not FORCE_RUN and not (5 <= now.hour < 14):
         print(f"Outside morning window ({now:%H:%M} Europe/Stockholm); skipping.")
         return 0
     today = now.date()
-    title = f"Morgoncheck – {today.isoformat()}"
-    existing = supabase("GET", "coach_messages", params={"select": "title", "kind": "eq.morgon", "title": f"eq.{title}", "limit": "1"})
-    if existing:
+    title = f"Morgoncheck – {day_label(today)}"
+    if already_sent("morgon", today):
         print("Morning report already exists for today; skipping to prevent duplicates.")
         return 0
 

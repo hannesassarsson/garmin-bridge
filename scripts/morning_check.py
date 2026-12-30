@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from email_formatting import markdown_to_email_html
-from coach_voice import VOICE, TITLE_RULE, EXAMPLE_MORNING, EXAMPLE_EVENING, example_block, split_title
+from coach_voice import morning_metrics, VOICE, TITLE_RULE, EXAMPLE_MORNING, EXAMPLE_EVENING, example_block, split_title
 
 COACH_STYLE = VOICE  # kept for older imports
 
@@ -147,7 +147,7 @@ UPPGIFT: Skriv dagens morgoncheck för {day_label(today)} ({today.isoformat()}).
 
 FORMAT
 - Finns något särskilt idag i kalendrarna (studier, möte, ovanligt lång eller sen arbetsdag, två arbetspass, väldigt tidig start imorgon): börja med en egen rad per händelse (högst 3) i formen "## 📌 Idag: <händelse> <tid eller hela dagen>". Viktiga saker de närmaste 2–3 dagarna som kräver förberedelse får en rad "📅 Kommande: <händelse> <veckodag> <tid>". Finns inget särskilt: hoppa över de raderna helt.
-- Sedan löpande text i 2–3 korta stycken, högst cirka 130 ord (📌/📅-raderna räknas inte): börja med "God morgon Hannes!" och dagens viktigaste besked. Natten (sömn i timmar och poäng, HRV mot baslinjen, vilopuls mot snittet, Body Battery, beredskap). Dagen (arbetspass med tider, planerat pass ur Träningskalender med tid). En tydlig rekommendation med watt eller puls, och ett Plan B om kroppen känns tung. Återhämtningen går före planen.
+- Sedan löpande text i 2–3 korta stycken, högst cirka 130 ord (📌/📅-raderna räknas inte): börja med en levande, personlig reaktion på natten eller dagen (t.ex. "Vilken natt! 😴", "God morgon Hannes! ☀️" eller "Kort natt, men kroppen svarar fint 💪") och dagens viktigaste besked. Låt det låta som en coach som blir glad av siffrorna, inte som en mall. Natten (sömn i timmar och poäng, HRV mot baslinjen, vilopuls mot snittet, Body Battery, beredskap). Dagen (arbetspass med tider, planerat pass ur Träningskalender med tid). En tydlig rekommendation med watt eller puls, och ett Plan B om kroppen känns tung. Återhämtningen går före planen.
 - Avsluta ALLTID med Plan B (en mening) och sedan en kort, peppande slutmening.
 - Inga tabeller, inga numrerade rubriker.
 - Rubrik: "Morgoncheck – {day_label(today)}", eller "📌 <händelse> – Morgoncheck {day_label(today)}" om något särskilt händer idag.
@@ -234,7 +234,7 @@ def run():
     calendar_events, failures = fetch_calendars(today)
     report = ask_claude(today, health, activities, calendar_events, failures)
     title, report = split_title(report, title)
-    supabase("POST", "coach_messages", payload={"kind": "morgon", "title": title, "body_md": report, "metrics": {"date": today.isoformat(), "health_days": len(health), "recent_activities": len(activities), "calendar_sources_failed": len(failures), "manual_test": FORCE_RUN}}, prefer="return=minimal")
+    supabase("POST", "coach_messages", payload={"kind": "morgon", "title": title, "body_md": report, "metrics": morning_metrics(health, today)}, prefer="return=minimal")
     print("Morning report saved to coach_messages.")
     send_email(title, report)
     return 0

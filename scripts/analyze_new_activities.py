@@ -15,7 +15,7 @@ from typing import Any
 
 import requests
 
-from coach_voice import VOICE, TITLE_RULE, EXAMPLE_PASS, example_block, split_title
+from coach_voice import pass_metrics, VOICE, TITLE_RULE, EXAMPLE_PASS, example_block, split_title
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
@@ -439,15 +439,7 @@ def run() -> int:
         sport = str(activity.get("sport") or "träning").replace("_", " ")
         date_text = str(activity.get("start_local") or "")[:10]
         title, report = split_title(report, f"Passanalys: {sport} – {date_text}".strip(" –"))
-        metrics = {
-            key: activity[key]
-            for key in (
-                "sport", "distance_km", "duration_min", "avg_hr", "max_hr",
-                "avg_power", "norm_power", "training_load", "aerobic_te",
-                "anaerobic_te", "pace_min_per_km", "swim_pace_min_per_100m",
-            )
-            if activity.get(key) is not None
-        }
+        metrics = pass_metrics(activity)
         # The unique activity_id + kind check above prevents normal duplicate runs.
         # Database trigger on coach_messages is responsible for sending the push notification.
         supabase(

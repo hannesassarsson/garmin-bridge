@@ -106,3 +106,107 @@ def split_title(report: str, fallback: str) -> tuple[str, str]:
         if title and body:
             return title[:160], body
     return fallback, text
+
+
+# ---------------------------------------------------------------------------
+# Key-figure tiles shown at the top of each report in Coach OS.
+# Plain Swedish labels, at most four, never debug values.
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _sv(v, decimals=1):
+    n = _num(v)
+    if n is None:
+        return None
+    return (f"{n:.{decimals}f}" if decimals else f"{round(n)}").replace(".", ",")
+
+
+def _today_health(health, today):
+    for row in health or []:
+        if str(row.get("day", ""))[:10] == today.isoformat():
+            return row
+    return {}
+
+
+def morning_metrics(health, today):
+    h = _today_health(health, today)
+    out = {}
+    if _num(h.get("hrv_last_night")) is not None:
+        lo, hi = _sv(h.get("hrv_baseline_low"), 0), _sv(h.get("hrv_baseline_high"), 0)
+        out["HRV"] = _sv(h["hrv_last_night"], 0) + (f" (bas {lo}–{hi})" if lo and hi else "")
+    if _num(h.get("sleep_hours")) is not None:
+        out["Sömn"] = f"{_sv(h['sleep_hours'])} h" + (f" · {_sv(h.get('sleep_score'), 0)}" if _num(h.get("sleep_score")) is not None else "")
+    if _num(h.get("resting_hr")) is not None:
+        out["Vilopuls"] = _sv(h["resting_hr"], 0)
+    if _num(h.get("training_readiness")) is not None:
+        out["Beredskap"] = _sv(h["training_readiness"], 0)
+    return out
+
+
+_SPORT_SV = {
+    "running": "Löpning", "treadmill_running": "Löpband", "cycling": "Cykel", "road_biking": "Cykel",
+    "virtual_ride": "Zwift", "lap_swimming": "Sim", "open_water_swimming": "Öppet vatten",
+    "strength_training": "Styrka", "hiit": "Crossfit", "walking": "Promenad", "hiking": "Vandring",
+}
+
+
+def sport_sv(sport):
+    return _SPORT_SV.get(str(sport or ""), str(sport or "Pass").replace("_", " ").capitalize())
+
+
+def evening_metrics(health, activities, today):
+    h = _today_health(health, today)
+    todays = [a for a in activities or [] if str(a.get("start_local", ""))[:10] == today.isoformat()
+              and str(a.get("sport")) not in ("walking", "hiking")]
+    out = {}
+    if todays:
+        minutes = sum(_num(a.get("duration_min")) or 0 for a in todays)
+        kinds = " + ".join(dict.fromkeys(sport_sv(a.get("sport")) for a in todays))
+        out["Träning idag"] = f"{kinds} {round(minutes)} min"
+    else:
+        out["Träning idag"] = "Vila"
+    if _num(h.get("body_battery_low")) is not None:
+        out["Body Battery"] = f"{_sv(h.get('body_battery_high'), 0)} → {_sv(h['body_battery_low'], 0)}"
+    if _num(h.get("avg_stress")) is not None:
+        out["Stress"] = _sv(h["avg_stress"], 0)
+    if _num(h.get("sleep_hours")) is not None:
+        out["Sömn i natt"] = f"{_sv(h['sleep_hours'])} h"
+    return out
+
+
+def _pace(min_per_km):
+    n = _num(min_per_km)
+    if not n:
+        return None
+    m, s = int(n), round((n - int(n)) * 60)
+    if s == 60:
+        m, s = m + 1, 0
+    return f"{m}:{s:02d}"
+
+
+def pass_metrics(a):
+    out = {}
+    sport = str(a.get("sport") or "")
+    dist, dur = _num(a.get("distance_km")), _num(a.get("duration_min"))
+    if sport in ("lap_swimming", "open_water_swimming"):
+        if dist:
+            out["Distans"] = f"{round(dist * 1000):,} m".replace(",", " ")
+        if _num(a.get("swim_pace_min_per_100m")):
+            out["Tempo"] = f"{_pace(a['swim_pace_min_per_100m'])}/100 m"
+    elif dist:
+        out["Distans"] = f"{_sv(dist)} km"
+    if dur:
+        out["Tid"] = f"{int(dur // 60)} h {round(dur % 60)} min" if dur >= 60 else f"{round(dur)} min"
+    if sport in ("cycling", "road_biking", "virtual_ride") and _num(a.get("avg_power")):
+        np_ = _sv(a.get("norm_power"), 0)
+        out["Effekt"] = f"{_sv(a['avg_power'], 0)} W" + (f" · NP {np_}" if np_ else "")
+    elif sport in ("running", "treadmill_running") and _num(a.get("pace_min_per_km")):
+        out["Tempo"] = f"{_pace(a['pace_min_per_km'])}/km"
+    if _num(a.get("avg_hr")):
+        out["Snittpuls"] = _sv(a["avg_hr"], 0)
+    return dict(list(out.items())[:4])

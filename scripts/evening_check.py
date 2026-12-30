@@ -14,7 +14,7 @@ from morning_check import (
 import requests
 
 from email_formatting import markdown_to_email_html
-from coach_voice import VOICE, TITLE_RULE, EXAMPLE_EVENING, example_block, split_title
+from coach_voice import evening_metrics, VOICE, TITLE_RULE, EXAMPLE_EVENING, example_block, split_title
 
 
 def ask_evening(today, health, activities, calendar_events, calendar_failures):
@@ -128,7 +128,7 @@ def run():
     calendar_events, failures = fetch_calendars(today)
     report = ask_evening(today, health, activities, calendar_events, failures)
     title, report = split_title(report, title)
-    supabase("POST", "coach_messages", payload={"kind": "kvall", "title": title, "body_md": report, "metrics": {"date": today.isoformat(), "health_days": len(health), "recent_activities": len(activities), "calendar_sources_failed": len(failures), "manual_test": FORCE_RUN}}, prefer="return=minimal")
+    supabase("POST", "coach_messages", payload={"kind": "kvall", "title": title, "body_md": report, "metrics": evening_metrics(health, activities, today)}, prefer="return=minimal")
     print("Evening report saved to coach_messages.")
     send_email(title, report)
     return 0

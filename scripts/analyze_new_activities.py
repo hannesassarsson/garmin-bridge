@@ -21,7 +21,18 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-sonnet-5-6"
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 COACH_EMAIL_TO = os.environ.get("COACH_EMAIL_TO", "")
-COACH_EMAIL_FROM = os.environ.get("COACH_EMAIL_FROM", "")
+def coach_sender(raw):
+    """Show mails as "Coach OS 70.3 <coach@domain>" whatever address the secret holds.
+    Resend accepts any local part on the verified domain."""
+    from email.utils import formataddr, parseaddr
+    addr = parseaddr(raw or "")[1]
+    if "@" not in addr:
+        return raw
+    return formataddr(("Coach OS 70.3", "coach@" + addr.split("@", 1)[1]))
+
+
+COACH_EMAIL_FROM = coach_sender(os.environ.get("COACH_EMAIL_FROM", ""))
+
 MAX_ACTIVITIES_PER_RUN = max(1, min(int(os.environ.get("MAX_ACTIVITIES_PER_RUN", "5")), 10))
 HTTP_TIMEOUT = 30
 ANALYSIS_MAX_TOKENS = 1900
